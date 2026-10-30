@@ -1,0 +1,26 @@
+#################################################################
+#
+# mise Aliases
+#
+#################################################################
+
+#################################################################
+#
+# Functions
+#
+#################################################################
+
+# Update mise itself, upgrade the packages it manages, and update claude.
+# Stops at the first step that fails.
+function package_up {
+    echo -e "\nUpdating mise..."
+    mise self-update --yes || return 1
+
+    echo -e "\nUpgrading mise packages..."
+    mise upgrade --minimum-release-age=4h || return 1
+
+    echo -e "\nUpdating claude..."
+    claude update || return 1
+
+    echo -e "\nDone.\n"
+}
