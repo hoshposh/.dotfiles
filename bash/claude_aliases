@@ -1,0 +1,164 @@
+#################################################################
+#
+# Claude Aliases
+#
+#################################################################
+
+# Per-project Claude Code session history.
+#
+# Merges three sources by session id:
+#   - <project>/.claude/sessions.log   (written by ~/.claude/hooks/session-log.sh)
+#   - ~/.claude/projects/*/<id>.jsonl  (does a transcript exist?)
+#   - `claude agents --json --all`     (kind/state of background and interactive sessions)
+#
+# Sessions without a transcript are internal (e.g. the `claude agents` screen itself)
+# and are hidden unless --all is given.
+#
+# Requires: jq, awk, column
+
+function _claude_sessions_usage {
+    cat <<'EOF'
+Usage: claude_sessions [options]
+
+  -d, --dir DIR    project directory (default: $PWD; searches upward for .claude/sessions.log)
+  -n N             show the last N sessions (default: 20; 0 = all)
+  -a, --all        include sessions that have no transcript
+      --no-agents  skip the `claude agents` lookup (faster, no kind/state column)
+      --full-id    print full session ids instead of the first 8 characters
+  -h, --help       show this help
+
+Columns: STARTED, LAST (last logged event), STATUS (open, or the SessionEnd reason),
+KIND/STATE (from `claude agents`), STARTS (SessionStart count; >1 means resumed), TITLE,
+AGENT, ID.
+EOF
+}
+
+function claude_sessions {
+    local dir="$PWD" n=20 show_all=0 use_agents=1 full=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+        -d|--dir)
+            if [[ $# -lt 2 ]]; then
+                echo "claude_sessions: $1 needs a value" >&2
+                return 2
+            fi
+            dir="$2"
+            shift 2
+            ;;
+        -n)
+            if [[ $# -lt 2 ]]; then
+                echo "claude_sessions: -n needs a value" >&2
+                return 2
+            fi
+            n="$2"
+            shift 2
+            ;;
+        -a|--all)
+            show_all=1
+            shift
+            ;;
+        --no-agents)
+            use_agents=0
+            shift
+            ;;
+        --full-id)
+            full=1
+            shift
+            ;;
+        -h|--help)
+            _claude_sessions_usage
+            return 0
+            ;;
+        *)
+            _claude_sessions_usage >&2
+            return 2
+            ;;
+        esac
+    done
+
+    case "$n" in
+    ''|*[!0-9]*)
+        echo "claude_sessions: -n needs a number" >&2
+        return 2
+        ;;
+    esac
+
+    local project_dir
+    project_dir=$(builtin cd "$dir" 2>/dev/null && pwd -P)
+    if [[ -z "$project_dir" ]]; then
+        echo "claude_sessions: no such directory: $dir" >&2
+        return 1
+    fi
+    while [[ "$project_dir" != "/" && ! -f "$project_dir/.claude/sessions.log" ]]; do
+        project_dir=$(dirname "$project_dir")
+    done
+
+    local session_log="$project_dir/.claude/sessions.log"
+    if [[ ! -f "$session_log" ]]; then
+        echo "claude_sessions: no .claude/sessions.log found from $dir upward" >&2
+        return 1
+    fi
+
+    local agents_file trans_file rows
+    agents_file=$(mktemp -t cs-agents) || return 1
+    trans_file=$(mktemp -t cs-trans) || { command rm -f "$agents_file"; return 1; }
+
+    if [[ "$use_agents" == 1 ]] && command -v claude >/dev/null 2>&1; then
+        command claude agents --json --all 2>/dev/null \
+            | jq -r '.[] | [.sessionId, .kind, ((.state // "") | if . == "" then "-" else . end)] | @tsv' \
+            > "$agents_file" 2>/dev/null || : > "$agents_file"
+    fi
+
+    find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -maxdepth 2 -name '*.jsonl' 2>/dev/null \
+        | sed 's#.*/##; s#\.jsonl$##' > "$trans_file"
+
+    rows=$(awk -F'\t' -v OFS='\t' -v agents="$agents_file" -v trans="$trans_file" -v all="$show_all" -v full="$full" '
+      function fmt(ts) { return substr(ts, 1, 10) " " substr(ts, 12, 5) }
+      BEGIN {
+        while ((getline l < agents) > 0) { split(l, a, "\t"); kind[a[1]] = a[2]; state[a[1]] = a[3] }
+        while ((getline l < trans) > 0) has[l] = 1
+      }
+      {
+        id = $3
+        if (!(id in seen)) { seen[id] = 1; order[++cnt] = id }
+        last_ts[id] = $1
+        if ($2 == "SessionStart") {
+          if (!(id in start)) start[id] = $1
+          starts[id]++; last_ev[id] = "start"
+        } else if ($2 == "SessionEnd") {
+          last_ev[id] = "end"; reason[id] = $4
+        }
+        if ($5 != "" && $5 != "-") title[id] = $5
+        if ($6 != "" && $6 != "-") agent[id] = $6
+      }
+      END {
+        for (i = 1; i <= cnt; i++) {
+          id = order[i]
+          if (!all && !(id in has)) { hidden++; continue }
+          st = (id in start) ? fmt(start[id]) : "-"
+          status = (last_ev[id] == "end") ? reason[id] : "open"
+          ks = (id in kind) ? kind[id] "/" state[id] : "-"
+          shown = full ? id : substr(id, 1, 8)
+          print st, fmt(last_ts[id]), status, ks, starts[id] + 0, \
+                ((id in title) ? title[id] : "-"), ((id in agent) ? agent[id] : "-"), \
+                shown ((id in has) ? "" : " (no-transcript)")
+        }
+        if (hidden) printf "(%d transcript-less sessions hidden; use --all)\n", hidden > "/dev/stderr"
+      }' "$session_log")
+
+    command rm -f "$agents_file" "$trans_file"
+
+    if [[ -z "$rows" ]]; then
+        echo "claude_sessions: no sessions to show for $project_dir" >&2
+        return 0
+    fi
+    if [[ "$n" -gt 0 ]]; then
+        rows=$(printf '%s\n' "$rows" | tail -n "$n")
+    fi
+
+    {
+        printf 'STARTED\tLAST\tSTATUS\tKIND/STATE\tSTARTS\tTITLE\tAGENT\tID\n'
+        printf '%s\n' "$rows"
+    } | column -t -s "$(printf '\t')"
+}
