@@ -1,0 +1,10 @@
+#################################################################
+#
+# OpenTofu Aliases
+#
+#################################################################
+
+alias ot="tofu"
+alias ot_op="op run -- tofu"
+alias ot-debug="export OT_LOG=DEBUG; export OT_LOG_PATH=\"/tmp/opentofu.log\""
+alias ot-trace="export OT_LOG=TRACE; export OT_LOG_PATH=\"/tmp/opentofu.log\""
