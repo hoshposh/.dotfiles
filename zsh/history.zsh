@@ -1,3 +1,6 @@
+HISTSIZE=10000
+SAVEHIST=10000
+
 # History options
 unsetopt HIST_IGNORE_ALL_DUPS # Keep older duplicate entries for context.
 unsetopt HIST_SAVE_NO_DUPS    # Keep older duplicate entries when saving to disk.
