@@ -11,16 +11,50 @@
 #################################################################
 
 # Update mise itself, upgrade the packages it manages, and update claude.
+# Each step is skipped if the utility it invokes isn't installed.
 # Stops at the first step that fails.
 function package_up {
-    echo -e "\nUpdating mise..."
-    mise self-update --yes || return 1
+    if command -v brew >/dev/null 2>&1; then
+        echo -e "\nUpdating Homebrew..."
+        brew update || return 1
 
-    echo -e "\nUpgrading mise packages..."
-    mise upgrade --minimum-release-age=4h || return 1
+        echo -e "\nUpgrading Homebrew packages..."
+        brew upgrade || return 1
+    else
+        echo -e "\nSkipping Homebrew updates (brew not installed)."
+    fi
 
-    echo -e "\nUpdating claude..."
-    claude update || return 1
+    if command -v mise >/dev/null 2>&1; then
+        echo -e "\nUpdating mise..."
+        mise self-update --yes || return 1
+
+        echo -e "\nUpgrading mise packages..."
+        mise upgrade --minimum-release-age=4h || return 1
+    else
+        echo -e "\nSkipping mise updates (mise not installed)."
+    fi
+
+    if command -v claude >/dev/null 2>&1; then
+        echo -e "\nUpdating claude..."
+        claude update || return 1
+    else
+        echo -e "\nSkipping claude update (claude not installed)."
+    fi
+
+    if command -v skills >/dev/null 2>&1; then
+        echo -e "\nUpdating claude global skills..."
+        skills update -g || return 1
+    else
+        echo -e "\nSkipping claude global skills update (skills not installed)."
+    fi
+
+    # omz update is a function defined by Oh My Zsh; command -v detects functions too.
+    if command -v omz >/dev/null 2>&1; then
+        echo -e "\nUpdating OMZ..."
+        omz update || return 1
+    else
+        echo -e "\nSkipping OMZ update (Oh My Zsh not loaded)."
+    fi
 
     echo -e "\nDone.\n"
 }
