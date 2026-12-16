@@ -50,6 +50,43 @@ function aws_auth() {
   eval "$($AWS_AUTH)"
 }
 
+# AWS Auth routine for Okta via gimme-aws-creds (no 1Password needed)
+# Usage: gimme_auth [-e|--export] [gimme_profile] [aws_profile]
+#   gimme_profile  gimme-aws-creds profile (default: cuSecOpsCorpDev)
+#   aws_profile    AWS CLI profile name; only needed if it differs from the
+#                  known mapping below (e.g. cuSecOpsCorpDev -> cu_secops_corp_dev)
+#   -e, --export   also export the credentials into this shell session
+#                  (otherwise just log in and use `aws --profile <aws_profile>`)
+function gimme_auth() {
+  local export_creds=false
+  if [[ "$1" == "-e" || "$1" == "--export" ]]; then
+    export_creds=true
+    shift
+  fi
+
+  local -r gimme_profile="${1:-cuSecOpsCorpDev}"
+  local aws_profile="$2"
+
+  if [[ -z "$aws_profile" ]]; then
+    case $gimme_profile in
+      cuSecOpsCorpDev) aws_profile="cu_secops_corp_dev" ;;
+      cuSecOpsCorp)    aws_profile="cu_secops_corp" ;;
+      *)               aws_profile="$gimme_profile" ;;
+    esac
+  fi
+
+  gimme-aws-creds -p "$gimme_profile" || return 1
+
+  if "$export_creds"; then
+    eval "$(aws configure export-credentials --profile "$aws_profile" --format env)" || return 1
+    echo "Exported credentials for '$aws_profile' into this shell."
+  else
+    echo "Logged in. Use: aws --profile $aws_profile <command>"
+  fi
+
+  aws sts get-caller-identity --profile "$aws_profile" --no-cli-pager
+}
+
 function env-aws-clear { 
 	local -r sts_vars=($(env | grep '^AWS_ARN_STS_' | awk -F'=' '{print $1}'))
 	for var in $sts_vars; do unset $var; done;
