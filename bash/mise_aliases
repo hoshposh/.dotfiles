@@ -19,7 +19,7 @@ function package_up {
         brew update || return 1
 
         echo -e "\nUpgrading Homebrew packages..."
-        brew upgrade || return 1
+        brew upgrade --yes|| return 1
     else
         echo -e "\nSkipping Homebrew updates (brew not installed)."
     fi
